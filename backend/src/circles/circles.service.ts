@@ -87,8 +87,44 @@ export class CirclesService {
       throw new ForbiddenException('Only owner can delete the circle');
     }
 
-    await this.prisma.circle.delete({
-      where: { id: circleId },
+    return await this.prisma.$transaction(async (tx) => {
+      const circles = await tx.$queryRaw<{ id: number }[]>`
+        SELECT "id"
+        FROM "Circle"
+        WHERE "id" = ${circleId}
+        FOR UPDATE
+      `;
+
+      if (circles.length == 0){
+        throw new NotFoundException('The circle is already deleted')
+      }
+
+      await tx.$queryRaw<{ id: number }[]>`
+        SELECT "id"
+        FROM "Post"
+        WHERE "circleId" = ${circleId}
+        ORDER BY "id"
+        FOR UPDATE
+      `;
+      const resp = await tx.post.findMany({
+        where: {
+          circleId,
+        },
+        orderBy: { id: 'desc' },
+        select: { id: true, imageKey: true },
+      });
+
+      const data = resp
+        .filter((post) => post.imageKey !== null)
+        .map((post) => ({
+          imageKey: post.imageKey!,
+        }));
+      await tx.fileCleanupTask.createMany({
+        data,
+      });
+      await tx.circle.delete({
+        where: { id: circleId },
+      });
     });
   }
 

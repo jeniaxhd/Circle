@@ -13,6 +13,7 @@ import { PollsModule } from './polls/polls.module.js';
 import { ReactionsModule } from './reactions/reactions.module.js';
 import { StorageModule } from './storage/storage.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
+import { ScheduleModule } from '@nestjs/schedule';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { JobsModule } from './jobs/jobs.module.js';
     ReactionsModule,
     StorageModule,
     JobsModule,
+    ScheduleModule.forRoot()
   ],
   controllers: [AppController],
   providers: [AppService],
