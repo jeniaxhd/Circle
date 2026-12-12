@@ -1,4 +1,8 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { validate } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CirclesService } from '../circles/circles.service.js';
@@ -8,8 +12,11 @@ import { ListPostsDto } from './dto/list-posts.dto.js';
 import { PostsService } from './posts.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { JobsService } from '../jobs/jobs.service.js';
+import { Prisma } from '../generated/prisma/client.js';
 
 const prisma = {
+  $transaction: vi.fn(),
+  fileCleanupTask: { create: vi.fn() },
   post: {
     create: vi.fn(),
     findMany: vi.fn(),
@@ -20,11 +27,16 @@ const prisma = {
 };
 const circles = { findCircleById: vi.fn() };
 const storages = { uploadImage: vi.fn(), deleteImage: vi.fn() };
-const jobs = {deleteImage: vi.fn()}
+const jobs = { removeImage: vi.fn() };
+const tx = {
+  post: { update: vi.fn(), updateMany: vi.fn(), delete: vi.fn() },
+  fileCleanupTask: { create: vi.fn() },
+};
 let service: PostsService;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  prisma.$transaction.mockImplementation(async (callback) => callback(tx));
   circles.findCircleById.mockResolvedValue({ id: 10 });
   prisma.post.findMany.mockResolvedValue([]);
 
@@ -138,10 +150,17 @@ describe('Posts access control', () => {
       authorId: 1,
     });
 
-    await expect(service.remove(1, 10, 20)).resolves.toBeUndefined();
-    expect(prisma.post.delete).toHaveBeenCalledWith({
-      where: { id: 20, circleId: 10, authorId: 1 },
+    prisma.post.findFirst.mockResolvedValue({
+      id: 20,
+      circleId: 10,
+      authorId: 1,
+      imageKey: null,
     });
+    await expect(service.remove(1, 10, 20)).resolves.toBeUndefined();
+    expect(tx.post.delete).toHaveBeenCalledWith({
+      where: { id: 20, circleId: 10, authorId: 1, imageKey: null },
+    });
+    expect(tx.fileCleanupTask.create).not.toHaveBeenCalled();
   });
 });
 
@@ -187,7 +206,7 @@ describe.each([CreatePostDto, UpdatePostDto])('%s validation', (Dto) => {
   });
 });
 
-describe('Post image replacement', () => {
+describe('Post image outbox', () => {
   const file = {
     buffer: Buffer.from('test'),
     mimetype: 'image/png',
@@ -200,41 +219,53 @@ describe('Post image replacement', () => {
       imageKey: 'old-key',
     });
     storages.uploadImage.mockResolvedValue('new-key');
+    tx.post.update.mockResolvedValue({ id: 20, imageKey: 'new-key' });
   });
 
-  it('returns the updated post and deletes the old image only after saving', async () => {
+  it('saves the new key and schedules only the old image in the same transaction', async () => {
     const updated = { id: 20, imageKey: 'new-key' };
-    prisma.post.update.mockImplementation(async () => {
-      expect(storages.deleteImage).not.toHaveBeenCalled();
-      return updated;
-    });
+    tx.post.update.mockResolvedValue(updated);
     await expect(service.uploadImage(1, 20, 10, file)).resolves.toBe(updated);
-    expect(storages.deleteImage).toHaveBeenCalledExactlyOnceWith('old-key');
+    expect(tx.post.update).toHaveBeenCalledWith({
+      where: { id: 20, circleId: 10, authorId: 1, imageKey: 'old-key' },
+      data: { imageKey: 'new-key' },
+    });
+    expect(tx.fileCleanupTask.create).toHaveBeenCalledExactlyOnceWith({
+      data: { imageKey: 'old-key' },
+    });
+    expect(prisma.fileCleanupTask.create).not.toHaveBeenCalled();
+    expect(storages.deleteImage).not.toHaveBeenCalled();
+    expect(jobs.removeImage).not.toHaveBeenCalled();
   });
 
-  it('does not delete any image on the first upload', async () => {
+  it('does not schedule cleanup on the first successful upload', async () => {
     prisma.post.findFirst.mockResolvedValue({
       id: 20,
       circleId: 10,
       authorId: 1,
       imageKey: null,
     });
-    prisma.post.update.mockResolvedValue({ id: 20, imageKey: 'new-key' });
     await service.uploadImage(1, 20, 10, file);
-    expect(storages.deleteImage).not.toHaveBeenCalled();
+    expect(tx.fileCleanupTask.create).not.toHaveBeenCalled();
+    expect(prisma.fileCleanupTask.create).not.toHaveBeenCalled();
   });
 
-  it('removes the new image and preserves the original database error', async () => {
-    const error = new Error('Database unavailable');
-    prisma.post.update.mockRejectedValue(error);
+  it('schedules the unattached new image outside a failed transaction', async () => {
+    const error = new Error('Database update failed');
+    tx.post.update.mockRejectedValue(error);
     await expect(service.uploadImage(1, 20, 10, file)).rejects.toBe(error);
-    expect(storages.deleteImage).toHaveBeenCalledExactlyOnceWith('new-key');
+    expect(prisma.fileCleanupTask.create).toHaveBeenCalledExactlyOnceWith({
+      data: { imageKey: 'new-key' },
+    });
+    expect(tx.fileCleanupTask.create).not.toHaveBeenCalled();
   });
 
-  it('preserves the database error even when cleanup also fails', async () => {
-    const error = new Error('Database unavailable');
-    prisma.post.update.mockRejectedValue(error);
-    storages.deleteImage.mockRejectedValue(new Error('Storage unavailable'));
+  it('preserves the original error when scheduling cleanup also fails', async () => {
+    const error = new Error('Database update failed');
+    tx.post.update.mockRejectedValue(error);
+    prisma.fileCleanupTask.create.mockRejectedValue(
+      new Error('Cleanup scheduling failed'),
+    );
     const log = vi
       .spyOn(
         (
@@ -248,25 +279,69 @@ describe('Post image replacement', () => {
     try {
       await expect(service.uploadImage(1, 20, 10, file)).rejects.toBe(error);
       expect(log).toHaveBeenCalledOnce();
-      expect(storages.deleteImage).toHaveBeenCalledExactlyOnceWith('new-key');
     } finally {
       log.mockRestore();
     }
   });
 
-  it('does not delete the new image when deleting the old one fails', async () => {
-    prisma.post.update.mockResolvedValue({ id: 20, imageKey: 'new-key' });
-    const error = new Error('Old image deletion failed');
-    storages.deleteImage.mockRejectedValue(error);
+  it('schedules the new image if creating the transactional old-image task fails', async () => {
+    const error = new Error('Outbox insert failed');
+    tx.fileCleanupTask.create.mockRejectedValue(error);
     await expect(service.uploadImage(1, 20, 10, file)).rejects.toBe(error);
-    expect(storages.deleteImage).toHaveBeenCalledExactlyOnceWith('old-key');
+    expect(prisma.fileCleanupTask.create).toHaveBeenCalledExactlyOnceWith({
+      data: { imageKey: 'new-key' },
+    });
   });
 
-  it('leaves the database and old image untouched when upload fails', async () => {
+  it('returns a conflict after concurrent replacement and schedules the unused upload', async () => {
+    tx.post.update.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('No matching post', {
+        code: 'P2025',
+        clientVersion: 'test',
+      }),
+    );
+    await expect(service.uploadImage(1, 20, 10, file)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(prisma.fileCleanupTask.create).toHaveBeenCalledExactlyOnceWith({
+      data: { imageKey: 'new-key' },
+    });
+    expect(tx.fileCleanupTask.create).not.toHaveBeenCalled();
+  });
+
+  it('leaves the database untouched when uploading fails', async () => {
     const error = new Error('Upload failed');
     storages.uploadImage.mockRejectedValue(error);
     await expect(service.uploadImage(1, 20, 10, file)).rejects.toBe(error);
-    expect(prisma.post.update).not.toHaveBeenCalled();
-    expect(storages.deleteImage).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.fileCleanupTask.create).not.toHaveBeenCalled();
+  });
+
+  it('deletes a post and schedules its photo through the transaction', async () => {
+    await service.remove(1, 10, 20);
+    expect(tx.post.delete).toHaveBeenCalledWith({
+      where: { id: 20, circleId: 10, authorId: 1, imageKey: 'old-key' },
+    });
+    expect(tx.fileCleanupTask.create).toHaveBeenCalledExactlyOnceWith({
+      data: { imageKey: 'old-key' },
+    });
+    expect(jobs.removeImage).not.toHaveBeenCalled();
+  });
+
+  it('does not schedule cleanup when conditional image removal conflicts', async () => {
+    tx.post.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.removeImage(1, 20, 10)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(tx.fileCleanupTask.create).not.toHaveBeenCalled();
+  });
+
+  it('clears the image and schedules cleanup without deleting the post', async () => {
+    tx.post.updateMany.mockResolvedValue({ count: 1 });
+    await service.removeImage(1, 20, 10);
+    expect(tx.fileCleanupTask.create).toHaveBeenCalledExactlyOnceWith({
+      data: { imageKey: 'old-key' },
+    });
+    expect(tx.post.delete).not.toHaveBeenCalled();
   });
 });

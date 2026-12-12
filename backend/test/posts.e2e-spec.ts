@@ -1,3 +1,5 @@
+import { JobsService } from '../src/jobs/jobs.service.js';
+import { FileCleanupProcessor } from '../src/jobs/file-cleanup.processor.js';
 import { randomUUID } from 'node:crypto';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -25,7 +27,14 @@ describe('Posts API (e2e)', () => {
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      // Background cleanup is exercised in file-cleanup.e2e-spec.ts.
+      // Keep these unrelated API tests from dispatching existing outbox rows.
+      .overrideProvider(JobsService)
+      .useValue({})
+      .overrideProvider(FileCleanupProcessor)
+      .useValue({})
+      .compile();
     app = module.createNestApplication();
     app.useGlobalPipes(
       new ValidationPipe({ whitelist: true, transform: true }),

@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -10,7 +11,7 @@ import { StorageService } from '../storage/storage.service.js';
 import { CreatePostDto } from './dto/create-post.dto.js';
 import { UpdatePostDto } from './dto/update-post.dto.js';
 import { ListPostsDto } from './dto/list-posts.dto.js';
-import type { Post } from '../generated/prisma/client.js';
+import { Prisma, type Post } from '../generated/prisma/client.js';
 import { JobsModule } from '../jobs/jobs.module.js';
 import { JobsService } from '../jobs/jobs.service.js';
 
@@ -103,13 +104,33 @@ export class PostsService {
     if (post.authorId !== userId) {
       throw new ForbiddenException('Only the author can delete this post');
     }
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.post.delete({
+          where: {
+            id: postId,
+            circleId,
+            authorId: userId,
+            imageKey: post.imageKey,
+          },
+        });
 
-    await this.prisma.post.delete({
-      where: { id: postId, circleId, authorId: userId },
-    });
-
-    if (post.imageKey !== null) {
-       await this.jobsService.removeImage(post.imageKey)
+        if (post.imageKey !== null) {
+          await tx.fileCleanupTask.create({
+            data: { imageKey: post.imageKey },
+          });
+        }
+      });
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2025'
+      ) {
+        throw new ConflictException(
+          'The post has changed or was deleted during the request',
+        );
+      }
+      throw err;
     }
   }
 
@@ -135,46 +156,91 @@ export class PostsService {
 
     let updated: Post;
     try {
-      updated = await this.prisma.post.update({
-        where: { authorId: userId, id: postId, circleId },
-        data: { imageKey: newKey },
+      return await this.prisma.$transaction(async (tx) => {
+        updated = await tx.post.update({
+          where: {
+            authorId: userId,
+            id: postId,
+            circleId,
+            imageKey: post.imageKey,
+          },
+          data: { imageKey: newKey },
+        });
+        if (oldKey !== null) {
+          await tx.fileCleanupTask.create({
+            data: { imageKey: oldKey },
+          });
+        }
+
+        return updated;
       });
     } catch (error) {
       try {
-         await this.jobsService.removeImage(newKey)
+        await this.prisma.fileCleanupTask.create({
+          data: { imageKey: newKey },
+        });
       } catch (cleanupError) {
         this.logger.error(
-          `Failed to clean up unattached image ${newKey}`,
+          `Failed to schedule cleanup of unattached image ${newKey}`,
           cleanupError,
         );
+        try{
+        await this.jobsService.removeImage(newKey)
+        } catch (queueError){
+          this.logger.error(`Failed to add cleanup task for unattached image ${newKey} to BullMQ`,
+      queueError,)
+        }
       }
+
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2025'
+      ) {
+        throw new ConflictException(
+          'The image has changed or the post was deleted during the request',
+        );
+      }
+
       throw error;
     }
-
-    if (oldKey !== null) {
-       await this.jobsService.removeImage(oldKey)
-    }
-
-    return updated;
   }
 
-  async removeImage(userId: number, postId: number, circleId: number){
-    const post = await this.findOne(userId, circleId, postId);
-    if (post.authorId !== userId) {
-      throw new ForbiddenException(
-        'Only the author can remove image from this post',
-      );
-    }
-    if (!post.imageKey){
-      throw new NotFoundException('The post has no image')
-    }
-      await this.prisma.post.update({
-        where: { authorId: userId, id: postId, circleId },
-        data: { imageKey: null },
-      });
+  async removeImage(userId: number, postId: number, circleId: number) {
+    return await this.prisma.$transaction(
+      async (tx) => {
+        const post = await this.findOne(userId, circleId, postId);
+        if (post.authorId !== userId) {
+          throw new ForbiddenException(
+            'Only the author can remove image from this post',
+          );
+        }
 
-      await this.jobsService.removeImage(post.imageKey)
-    
+        if (!post.imageKey) {
+          throw new NotFoundException('The post has no image');
+        }
+
+        const update = await tx.post.updateMany({
+          where: {
+            authorId: userId,
+            id: postId,
+            circleId,
+            imageKey: post.imageKey,
+          },
+          data: { imageKey: null },
+        });
+
+        if (update.count == 1) {
+          await tx.fileCleanupTask.create({
+            data: { imageKey: post.imageKey },
+          });
+        } else {
+          throw new ConflictException(
+            'The image has changed or the post was deleted during the request',
+          );
+        }
+      },
+      { isolationLevel: 'ReadCommitted' },
+    );
   }
 
   async getImage(userId: number, postId: number, circleId: number) {
