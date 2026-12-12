@@ -184,6 +184,12 @@ export class PostsService {
           `Failed to schedule cleanup of unattached image ${newKey}`,
           cleanupError,
         );
+        try{
+        await this.jobsService.removeImage(newKey)
+        } catch (queueError){
+          this.logger.error(`Failed to add cleanup task for unattached image ${newKey} to BullMQ`,
+      queueError,)
+        }
       }
 
       if (

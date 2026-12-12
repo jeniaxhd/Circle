@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { Cron } from '@nestjs/schedule';
+import { fail } from 'node:assert';
 
 @Injectable()
 export class JobsService {
@@ -65,5 +66,33 @@ export class JobsService {
 @Cron('*/5 * * * * *', {waitForCompletion: true})
   async startTimer(){
     await this.dispatchPendingFileCleanupTasks()
+  }
+
+@Cron('0 0 * * * *', {waitForCompletion: true} )  
+  async restartFailedQueues(){
+    const failedTasks = await this.fileQueue.getJobs(
+  ['failed'],
+  0,
+  49,
+  true
+);
+    const hourInMs = 60 * 60 * 1000;
+    for (const failed of failedTasks){
+      if (failed.finishedOn == undefined){
+        continue;
+      }
+      const timeSinceFailure = Date.now() - failed.finishedOn
+
+      if (timeSinceFailure >= hourInMs){
+        try{
+          await failed.retry('failed', {resetAttemptsMade: true})
+        } catch (retryError){
+           this.logger.error(
+          `Failed to retry cleanup job ${failed.id}`,
+          retryError,
+        );
+        }
+      }
+    }
   }
 }
