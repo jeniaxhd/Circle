@@ -1,3 +1,4 @@
+import { ImagesService } from '../images/images.service.js';
 import {
   ConflictException,
   ForbiddenException,
@@ -13,7 +14,10 @@ import { Prisma } from '../generated/prisma/client.js';
 
 @Injectable()
 export class CirclesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly images: ImagesService,
+  ) {}
 
   create(userId: number, dto: CreateCircleDto) {
     return this.prisma.circle.create({
@@ -47,6 +51,38 @@ export class CirclesService {
     return circle;
   }
 
+  async getImage(userId: number, circleId: number) {
+    const circle = await this.findCircleById(userId, circleId);
+    return this.images.get(circle.imageKey);
+  }
+
+  async getMemberImage(userId: number, circleId: number, memberId: number) {
+    const member = await this.findMember(userId, memberId, circleId);
+    return this.images.get(member.user.imageKey);
+  }
+
+  async changeImage(
+    userId: number,
+    circleId: number,
+    file: Express.Multer.File | null,
+  ) {
+    const membership = await this.requireMembership(userId, circleId);
+    if (membership.role === 'MEMBER') {
+      throw new ForbiddenException('Insufficient permissions');
+    }
+    const circle = await this.findCircleById(userId, circleId);
+    return this.images.change(circle.imageKey, file, (tx, imageKey) =>
+      tx.circle.update({
+        where: {
+          id: circleId,
+          imageKey: circle.imageKey,
+          memberships: { some: { userId, role: { in: ['OWNER', 'ADMIN'] } } },
+        },
+        data: { imageKey },
+      }),
+    );
+  }
+
   async findMembers(userId: number, circleId: number) {
     await this.findCircleById(userId, circleId);
 
@@ -59,6 +95,7 @@ export class CirclesService {
           select: {
             id: true,
             name: true,
+            imageKey: true,
           },
         },
       },
@@ -88,40 +125,46 @@ export class CirclesService {
     }
 
     return await this.prisma.$transaction(async (tx) => {
-      const circles = await tx.$queryRaw<{ id: number }[]>`
-        SELECT "id"
+      const circles = await tx.$queryRaw<{ imageKey: string | null }[]>`
+        SELECT "imageKey"
         FROM "Circle"
         WHERE "id" = ${circleId}
         FOR UPDATE
       `;
 
-      if (circles.length == 0){
-        throw new NotFoundException('The circle is already deleted')
+      if (circles.length == 0) {
+        throw new NotFoundException('The circle is already deleted');
       }
 
-      await tx.$queryRaw<{ id: number }[]>`
-        SELECT "id"
+      const posts = await tx.$queryRaw<{ imageKey: string | null }[]>`
+        SELECT "imageKey"
         FROM "Post"
         WHERE "circleId" = ${circleId}
         ORDER BY "id"
         FOR UPDATE
       `;
-      const resp = await tx.post.findMany({
-        where: {
-          circleId,
-        },
-        orderBy: { id: 'desc' },
-        select: { id: true, imageKey: true },
-      });
-
-      const data = resp
-        .filter((post) => post.imageKey !== null)
-        .map((post) => ({
-          imageKey: post.imageKey!,
-        }));
-      await tx.fileCleanupTask.createMany({
-        data,
-      });
+      const comments = await tx.$queryRaw<{ imageKey: string | null }[]>`
+        SELECT c."imageKey" FROM "Comment" c
+        JOIN "Post" p ON p."id" = c."postId"
+        WHERE p."circleId" = ${circleId}
+        ORDER BY c."id" FOR UPDATE OF c
+      `;
+      const events = await tx.$queryRaw<{ imageKey: string | null }[]>`
+        SELECT "imageKey" FROM "Event" WHERE "circleId" = ${circleId}
+        ORDER BY "id" FOR UPDATE
+      `;
+      const memories = await tx.$queryRaw<{ imageKey: string | null }[]>`
+        SELECT "imageKey" FROM "Memory" WHERE "circleId" = ${circleId}
+        ORDER BY "id" FOR UPDATE
+      `;
+      const data = [
+        ...circles,
+        ...posts,
+        ...comments,
+        ...events,
+        ...memories,
+      ].flatMap(({ imageKey }) => (imageKey ? [{ imageKey }] : []));
+      if (data.length) await tx.fileCleanupTask.createMany({ data });
       await tx.circle.delete({
         where: { id: circleId },
       });
@@ -140,6 +183,7 @@ export class CirclesService {
           select: {
             id: true,
             name: true,
+            imageKey: true,
           },
         },
       },

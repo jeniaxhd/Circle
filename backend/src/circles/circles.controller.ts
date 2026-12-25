@@ -11,6 +11,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { ImageFile, UploadImage } from '../images/image-upload.js';
 import { CurrentUserId } from '../auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { CirclesService } from './circles.service.js';
@@ -141,5 +142,40 @@ export class CirclesController {
     @Body() dto: CreateCircleInviteDto,
   ) {
     return this.circlesService.createInvite(circleId, userId, dto);
+  }
+
+  @UploadImage(':circleId/image')
+  uploadImage(
+    @CurrentUserId() userId: number,
+    @Param('circleId', ParseIntPipe) circleId: number,
+    @ImageFile() file: Express.Multer.File,
+  ) {
+    return this.circlesService.changeImage(userId, circleId, file);
+  }
+
+  @Get(':circleId/image')
+  getImage(
+    @CurrentUserId() userId: number,
+    @Param('circleId', ParseIntPipe) circleId: number,
+  ) {
+    return this.circlesService.getImage(userId, circleId);
+  }
+
+  @Delete(':circleId/image')
+  @HttpCode(204)
+  removeImage(
+    @CurrentUserId() userId: number,
+    @Param('circleId', ParseIntPipe) circleId: number,
+  ) {
+    return this.circlesService.changeImage(userId, circleId, null);
+  }
+
+  @Get(':circleId/members/:memberId/image')
+  getMemberImage(
+    @CurrentUserId() userId: number,
+    @Param('circleId', ParseIntPipe) circleId: number,
+    @Param('memberId', ParseIntPipe) memberId: number,
+  ) {
+    return this.circlesService.getMemberImage(userId, circleId, memberId);
   }
 }

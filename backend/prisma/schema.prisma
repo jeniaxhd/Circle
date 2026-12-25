@@ -13,7 +13,6 @@ enum CircleRole {
   MEMBER
 }
 
-
 enum RsvpStatus {
   GOING
   MAYBE
@@ -24,6 +23,7 @@ model User {
   id           Int      @id @default(autoincrement())
   email        String   @unique
   name         String
+  imageKey     String?
   passwordHash String
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -37,13 +37,14 @@ model User {
   votes       PollVote[]
   rsvps       EventAttendee[]
   memories    Memory[]
-  reactions Reaction[]
+  reactions   Reaction[]
 }
 
 model Circle {
   id          Int            @id @default(autoincrement())
   name        String
   description String?
+  imageKey    String?
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
   invites     CircleInvite[]
@@ -96,7 +97,7 @@ model Post {
   author User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
   circle Circle @relation(fields: [circleId], references: [id], onDelete: Cascade)
 
-  comments Comment[]
+  comments  Comment[]
   reactions Reaction[]
 
   @@index([circleId, createdAt])
@@ -108,7 +109,7 @@ model Event {
   authorId    Int
   title       String
   description String?
-  imageUrl    String?
+  imageKey  String?
   eventDate   DateTime
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -176,8 +177,9 @@ model PollVote {
 model Comment {
   id        Int      @id @default(autoincrement())
   postId    Int
-  authorId  Int 
+  authorId  Int
   text      String
+  imageKey  String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -193,7 +195,7 @@ model Memory {
   authorId   Int
   title      String
   text       String?
-  imageUrl   String?
+  imageKey  String?
   occurredAt DateTime
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -204,23 +206,23 @@ model Memory {
   @@index([circleId, occurredAt, id])
 }
 
-model Reaction{
-  id Int @id @default(autoincrement())
-  postId Int
-  authorId Int
-  emoji String
+model Reaction {
+  id        Int      @id @default(autoincrement())
+  postId    Int
+  authorId  Int
+  emoji     String
   createdAt DateTime @default(now())
 
-  author User  @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  post   Post @relation(fields: [postId], references: [id], onDelete: Cascade)
 
   @@unique([postId, authorId])
 }
 
-model FileCleanupTask{
-  id Int @id @default(autoincrement())
-  imageKey String
-  createdAt DateTime @default(now())
+model FileCleanupTask {
+  id           Int       @id @default(autoincrement())
+  imageKey     String
+  createdAt    DateTime  @default(now())
   dispatchedAt DateTime?
 
   @@index([dispatchedAt])

@@ -3,6 +3,24 @@
 All routes below require an Authorization bearer token.
 A resource outside the requester's circle returns 404.
 
+## Images
+
+The server assigns imageKey. Use POST with a multipart `file` (JPEG or PNG,
+up to 5 MiB) to upload or replace an image, GET to obtain a signed URL valid
+for 60 seconds, and DELETE to remove the image (204).
+
+- /auth/me/image — own avatar only.
+- /circles/:circleId/members/:memberId/image — GET only, within a shared circle.
+- /circles/:circleId/image — circle members can read; owners and admins can change.
+- /circles/:circleId/posts/:postId/image
+- /circles/:circleId/posts/:postId/comments/:commentId/image
+- /circles/:circleId/events/:eventId/image
+- /circles/:circleId/memories/:memoryId/image
+
+For posts, comments, events and memories, members can read and only the
+author can upload or delete images. Removing a post or circle also schedules
+cleanup of images belonging to the deleted child records.
+
 ## Events
 
 - POST /circles/:circleId/events — create an event.
@@ -27,9 +45,7 @@ Any circle member can create/read and RSVP; only the author edits/deletes events
 - DELETE /circles/:circleId/memories/:memoryId — author only, 204.
 
 Creation body: title (nonblank, max 200), occurredAt (ISO date),
-optional text (max 10000) and imageUrl (HTTP/HTTPS URL, max 2048).
-PATCH accepts optional fields; text and imageUrl may be cleared with null.
-An imageUrl is a reference to an existing image. File uploads/storage are not implemented.
+optional text (max 10000). PATCH accepts optional fields and text may be cleared with null.
 
 ## Search
 

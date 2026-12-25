@@ -1,0 +1,113 @@
+.extraField {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translateY(0);
+  transition: grid-template-rows 420ms ease-in-out, opacity 260ms ease 90ms,
+    transform 420ms ease-in-out;
+}
+
+.extraField[inert] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(-0.5rem);
+  transition-delay: 0s;
+}
+
+.fieldClip {
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+.fieldClip .invalid {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 3px #fee2e2;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fieldClip input {
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+  }
+}
+
+.cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.08em;
+  background: #2563eb;
+  animation: blink 500ms steps(1) infinite;
+}
+
+@keyframes blink {
+  50% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .extraField {
+    transition: none;
+  }
+
+  .cursor {
+    display: none;
+  }
+}
+
+.art {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  min-height: 7rem;
+  background: radial-gradient(ellipse at 20% 90%, #6045d7, transparent 65%),
+    linear-gradient(145deg, #132155, #184fc0 70%, #3898ee);
+}
+
+.orbit {
+  position: relative;
+  width: min(74%, 19rem);
+  aspect-ratio: 1;
+  border: 1px solid #ffffff45;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2.5rem #ffffff08, 0 0 0 2.56rem #ffffff23,
+    0 0 0 5rem #ffffff05, 0 0 0 5.06rem #ffffff17;
+}
+
+.orbit > div {
+  position: absolute;
+  width: 61%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid #ffffff65;
+  mix-blend-mode: screen;
+  box-shadow: inset 0 0 2rem #ffffff38;
+}
+
+.blue {
+  left: 19.5%;
+  top: 4%;
+  background: linear-gradient(150deg, #90ecff, #235ef8 70%);
+}
+
+.pink {
+  left: 5%;
+  bottom: 10%;
+  background: linear-gradient(140deg, #e794ff, #8720de);
+}
+
+.mint {
+  right: 5%;
+  bottom: 10%;
+  background: linear-gradient(145deg, #25a4ca, #71ffe1);
+}
+
+@media (width < 48rem) {
+  .art {
+    height: 7rem;
+  }
+
+  .orbit {
+    width: 6rem;
+  }
+}

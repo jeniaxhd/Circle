@@ -1,70 +1,36 @@
-# Circle — локальный интерфейс для тестирования
+This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
-Без React, сборки и сторонних библиотек. Требуется Node.js 20+.
+## Getting Started
 
-## Запуск
+First, run the development server:
 
-В одном терминале запусти backend обычным способом:
-
-```powershell
-cd C:\Users\jekax\Documents\Circle\backend
-npm run start:dev
+```bash
+npm run dev
+# or
+yarn dev
+# or
+pnpm dev
+# or
+bun dev
 ```
 
-PostgreSQL должен быть запущен (из корня проекта: docker compose up -d).
+Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
-Во втором терминале:
+You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
-```powershell
-cd C:\Users\jekax\Documents\Circle\frontend
-npm start
-```
+This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
-Открой http://127.0.0.1:5173. Устанавливать зависимости frontend не нужно.
+## Learn More
 
-## Как пользоваться
+To learn more about Next.js, take a look at the following resources:
 
-1. Войди или зарегистрируй пользователя.
-2. Создай круг либо вставь приглашение и нажми «Вступить в круг».
-3. Выбери круг, раздел и действие. Адрес, HTTP-метод и авторизация подставляются автоматически.
-4. Для чтения, изменения и удаления выбери запись из списка.
-5. В разделе комментариев сначала выбери пост.
-6. Через «Войти ещё одним» добавь второго пользователя. Аккаунты можно переключать для проверки прав.
-7. HTTP-статусы и JSON-ответы видны под формой. Нажми запрос в журнале, чтобы посмотреть его ответ.
-8. Для нестандартных проверок есть свёрнутая форма произвольного запроса.
+- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
+- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
 
-Кнопки позволяют проверять ошибки доступа. Окончательные разрешения проверяет backend.
-Токены сохраняются только в sessionStorage текущей вкладки. Пароли не сохраняются.
-Токены скрыты в журнале. «Выйти» забывает выбранный аккаунт.
+You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
 
-Новую ссылку приглашения можно скопировать после создания. Список не восстанавливает токены.
-Открытие ссылки не добавляет пользователя в круг: нужно войти и нажать «Вступить в круг».
+## Deploy on Vercel
 
-Сервер слушает только 127.0.0.1. /api проксируется на backend; менять CORS не требуется.
-Это локальный инструмент разработки.
+The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
-## Другие порты
-
-```powershell
-$env:PORT = '5174'
-$env:API_TARGET = 'http://127.0.0.1:3001'
-npm start
-```
-
-Для автоматического перезапуска после изменений: npm run dev.
-
-## Проверки
-
-```powershell
-npm run check
-npm test
-```
-
-## Пагинация постов
-
-В разделе «Посты» выбери размер страницы: 5, 20 или 50. Кнопка «Загрузить ещё»
-добавляет следующую страницу в список записей. Когда посты закончатся, кнопка
-исчезнет. «Обновить список» и смена размера страницы загружают список заново.
-В разделе комментариев кнопка «Ещё посты для комментариев» позволяет выбрать
-старый пост. Переключение между постами сохраняет загруженный список постов.
-В журнале запросов видны limit, cursor и ответ с items / nextCursor.
+Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.

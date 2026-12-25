@@ -1,3 +1,4 @@
+import { ImagesModule } from '../images/images.module.js';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
 import { PostsModule } from '../posts/posts.module.js';
@@ -5,7 +6,7 @@ import { CommentsController } from './comments.controller.js';
 import { CommentsService } from './comments.service.js';
 
 @Module({
-  imports: [AuthModule, PostsModule],
+  imports: [AuthModule, PostsModule, ImagesModule],
   controllers: [CommentsController],
   providers: [CommentsService],
 })

@@ -1,3 +1,4 @@
+import { ImagesModule } from '../images/images.module.js';
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
@@ -6,6 +7,7 @@ import { AuthService } from './auth.service.js';
 
 @Module({
   imports: [
+    ImagesModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({

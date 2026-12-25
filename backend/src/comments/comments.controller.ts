@@ -10,6 +10,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { ImageFile, UploadImage } from '../images/image-upload.js';
 import { CurrentUserId } from '../auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { CommentsService } from './comments.service.js';
@@ -66,5 +67,49 @@ export class CommentsController {
     @Param('commentId', ParseIntPipe) commentId: number,
   ) {
     return this.commentsService.remove(userId, circleId, postId, commentId);
+  }
+
+  @UploadImage(':commentId/image')
+  uploadImage(
+    @CurrentUserId() userId: number,
+    @Param('circleId', ParseIntPipe) circleId: number,
+    @Param('postId', ParseIntPipe) postId: number,
+    @Param('commentId', ParseIntPipe) commentId: number,
+    @ImageFile() file: Express.Multer.File,
+  ) {
+    return this.commentsService.changeImage(
+      userId,
+      circleId,
+      postId,
+      commentId,
+      file,
+    );
+  }
+
+  @Get(':commentId/image')
+  getImage(
+    @CurrentUserId() userId: number,
+    @Param('circleId', ParseIntPipe) circleId: number,
+    @Param('postId', ParseIntPipe) postId: number,
+    @Param('commentId', ParseIntPipe) commentId: number,
+  ) {
+    return this.commentsService.getImage(userId, circleId, postId, commentId);
+  }
+
+  @Delete(':commentId/image')
+  @HttpCode(204)
+  removeImage(
+    @CurrentUserId() userId: number,
+    @Param('circleId', ParseIntPipe) circleId: number,
+    @Param('postId', ParseIntPipe) postId: number,
+    @Param('commentId', ParseIntPipe) commentId: number,
+  ) {
+    return this.commentsService.changeImage(
+      userId,
+      circleId,
+      postId,
+      commentId,
+      null,
+    );
   }
 }

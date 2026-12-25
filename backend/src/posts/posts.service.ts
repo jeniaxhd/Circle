@@ -1,19 +1,16 @@
+import { ImagesService } from '../images/images.service.js';
 import {
   ConflictException,
   ForbiddenException,
   Injectable,
-  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CirclesService } from '../circles/circles.service.js';
-import { StorageService } from '../storage/storage.service.js';
 import { CreatePostDto } from './dto/create-post.dto.js';
 import { UpdatePostDto } from './dto/update-post.dto.js';
 import { ListPostsDto } from './dto/list-posts.dto.js';
-import { Prisma, type Post } from '../generated/prisma/client.js';
-import { JobsModule } from '../jobs/jobs.module.js';
-import { JobsService } from '../jobs/jobs.service.js';
+import { Prisma } from '../generated/prisma/client.js';
 
 const authorInclude = {
   author: { select: { id: true, name: true } },
@@ -21,12 +18,10 @@ const authorInclude = {
 
 @Injectable()
 export class PostsService {
-  private readonly logger = new Logger(PostsService.name);
   constructor(
     private readonly prisma: PrismaService,
     private readonly circlesService: CirclesService,
-    private readonly storageService: StorageService,
-    private readonly jobsService: JobsService,
+    private readonly images: ImagesService,
   ) {}
 
   async create(userId: number, circleId: number, dto: CreatePostDto) {
@@ -106,6 +101,15 @@ export class PostsService {
     }
     try {
       return await this.prisma.$transaction(async (tx) => {
+        // Lock the parent first so a new comment cannot appear before the cascade.
+        await tx.$queryRaw`
+          SELECT "id" FROM "Post" WHERE "id" = ${postId} AND "circleId" = ${circleId}
+          FOR UPDATE
+        `;
+        const comments = await tx.$queryRaw<{ imageKey: string | null }[]>`
+          SELECT "imageKey" FROM "Comment" WHERE "postId" = ${postId}
+          ORDER BY "id" FOR UPDATE
+        `;
         await tx.post.delete({
           where: {
             id: postId,
@@ -119,6 +123,12 @@ export class PostsService {
           await tx.fileCleanupTask.create({
             data: { imageKey: post.imageKey },
           });
+        }
+        const commentImages = comments.flatMap(({ imageKey }) =>
+          imageKey ? [{ imageKey }] : [],
+        );
+        if (commentImages.length) {
+          await tx.fileCleanupTask.createMany({ data: commentImages });
         }
       });
     } catch (err) {
@@ -134,121 +144,52 @@ export class PostsService {
     }
   }
 
-  async uploadImage(
+  uploadImage(
     userId: number,
     postId: number,
     circleId: number,
     file: Express.Multer.File,
   ) {
-    const post = await this.findOne(userId, circleId, postId);
-
-    if (post.authorId !== userId) {
-      throw new ForbiddenException(
-        'Only the author can upload image to this post',
-      );
-    }
-
-    const oldKey = post.imageKey;
-    const newKey = await this.storageService.uploadImage(
-      file.buffer,
-      file.mimetype,
-    );
-
-    let updated: Post;
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        updated = await tx.post.update({
-          where: {
-            authorId: userId,
-            id: postId,
-            circleId,
-            imageKey: post.imageKey,
-          },
-          data: { imageKey: newKey },
-        });
-        if (oldKey !== null) {
-          await tx.fileCleanupTask.create({
-            data: { imageKey: oldKey },
-          });
-        }
-
-        return updated;
-      });
-    } catch (error) {
-      try {
-        await this.prisma.fileCleanupTask.create({
-          data: { imageKey: newKey },
-        });
-      } catch (cleanupError) {
-        this.logger.error(
-          `Failed to schedule cleanup of unattached image ${newKey}`,
-          cleanupError,
-        );
-        try{
-        await this.jobsService.removeImage(newKey)
-        } catch (queueError){
-          this.logger.error(`Failed to add cleanup task for unattached image ${newKey} to BullMQ`,
-      queueError,)
-        }
-      }
-
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2025'
-      ) {
-        throw new ConflictException(
-          'The image has changed or the post was deleted during the request',
-        );
-      }
-
-      throw error;
-    }
+    return this.changeImage(userId, postId, circleId, file);
   }
 
   async removeImage(userId: number, postId: number, circleId: number) {
-    return await this.prisma.$transaction(
-      async (tx) => {
-        const post = await this.findOne(userId, circleId, postId);
-        if (post.authorId !== userId) {
-          throw new ForbiddenException(
-            'Only the author can remove image from this post',
-          );
-        }
+    await this.changeImage(userId, postId, circleId, null);
+  }
 
-        if (!post.imageKey) {
-          throw new NotFoundException('The post has no image');
-        }
-
-        const update = await tx.post.updateMany({
-          where: {
-            authorId: userId,
-            id: postId,
-            circleId,
-            imageKey: post.imageKey,
-          },
-          data: { imageKey: null },
-        });
-
-        if (update.count == 1) {
-          await tx.fileCleanupTask.create({
-            data: { imageKey: post.imageKey },
-          });
-        } else {
+  private async changeImage(
+    userId: number,
+    postId: number,
+    circleId: number,
+    file: Express.Multer.File | null,
+  ) {
+    const post = await this.findOne(userId, circleId, postId);
+    if (post.authorId !== userId) {
+      throw new ForbiddenException(
+        'Only the author can change this post image',
+      );
+    }
+    return this.images.change(post.imageKey, file, async (tx, imageKey) => {
+      const where = {
+        id: postId,
+        circleId,
+        authorId: userId,
+        imageKey: post.imageKey,
+      };
+      if (imageKey === null) {
+        const updated = await tx.post.updateMany({ where, data: { imageKey } });
+        if (updated.count !== 1)
           throw new ConflictException(
-            'The image has changed or the post was deleted during the request',
+            'The image has changed or the post was deleted',
           );
-        }
-      },
-      { isolationLevel: 'ReadCommitted' },
-    );
+        return;
+      }
+      return tx.post.update({ where, data: { imageKey } });
+    });
   }
 
   async getImage(userId: number, postId: number, circleId: number) {
     const post = await this.findOne(userId, circleId, postId);
-    if (!post.imageKey) {
-      throw new NotFoundException('Image is not found');
-    }
-
-    return this.storageService.getImage(post.imageKey);
+    return this.images.get(post.imageKey);
   }
 }

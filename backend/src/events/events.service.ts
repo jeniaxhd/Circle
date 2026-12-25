@@ -1,3 +1,4 @@
+import { ImagesService } from '../images/images.service.js';
 import {
   ForbiddenException,
   Injectable,
@@ -16,6 +17,7 @@ export class EventsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly circlesService: CirclesService,
+    private readonly images: ImagesService,
   ) {}
 
   async create(userId: number, circleId: number, dto: CreateEventDto) {
@@ -81,9 +83,46 @@ export class EventsService {
     if (event.authorId !== userId) {
       throw new ForbiddenException('Only the author can delete this event');
     }
-    await this.prisma.event.delete({
-      where: { id: eventId, circleId, authorId: userId },
+    await this.prisma.$transaction(async (tx) => {
+      const deleted = await tx.event.delete({
+        where: { id: eventId, circleId, authorId: userId },
+      });
+      if (deleted.imageKey) {
+        await tx.fileCleanupTask.create({
+          data: { imageKey: deleted.imageKey },
+        });
+      }
     });
+  }
+
+  async changeImage(
+    userId: number,
+    circleId: number,
+    eventId: number,
+    file: Express.Multer.File | null,
+  ) {
+    const event = await this.findOne(userId, circleId, eventId);
+    if (event.authorId !== userId) {
+      throw new ForbiddenException(
+        'Only the author can change this event image',
+      );
+    }
+    return this.images.change(event.imageKey, file, (tx, imageKey) =>
+      tx.event.update({
+        where: {
+          id: eventId,
+          circleId,
+          authorId: userId,
+          imageKey: event.imageKey,
+        },
+        data: { imageKey },
+      }),
+    );
+  }
+
+  async getImage(userId: number, circleId: number, eventId: number) {
+    const event = await this.findOne(userId, circleId, eventId);
+    return this.images.get(event.imageKey);
   }
 
   async setRsvp(

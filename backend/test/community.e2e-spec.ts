@@ -338,7 +338,7 @@ describe('Community APIs (e2e)', () => {
       .send({
         title: 'Trip',
         text: 'A story',
-        imageUrl: 'https://example.com/trip.jpg',
+        imageKey: 'untrusted-key',
         occurredAt: '2025-05-10T12:00:00.000Z',
         authorId: ownerId,
       })
@@ -346,6 +346,7 @@ describe('Community APIs (e2e)', () => {
     const id = created.body.id as number;
     const path = base + '/' + id;
     expect(created.body.authorId).toBe(memberId);
+    expect(created.body.imageKey).toBeNull();
     expect(Object.keys(created.body.author).sort()).toEqual(['id', 'name']);
     await request(server)
       .get(path)
@@ -378,11 +379,11 @@ describe('Community APIs (e2e)', () => {
     const edited = await request(server)
       .patch(path)
       .auth(memberToken, { type: 'bearer' })
-      .send({ title: 'Updated trip', text: null, imageUrl: null })
+      .send({ title: 'Updated trip', text: null, imageKey: 'untrusted-key' })
       .expect(200);
     expect(edited.body.title).toBe('Updated trip');
     expect(edited.body.text).toBeNull();
-    expect(edited.body.imageUrl).toBeNull();
+    expect(edited.body.imageKey).toBeNull();
     await request(server)
       .patch(path)
       .auth(memberToken, { type: 'bearer' })
@@ -414,11 +415,6 @@ describe('Community APIs (e2e)', () => {
     for (const payload of [
       { title: '', occurredAt: '2025-05-10T12:00:00.000Z' },
       { title: 'Trip', occurredAt: 'bad-date' },
-      {
-        title: 'Trip',
-        occurredAt: '2025-05-10T12:00:00.000Z',
-        imageUrl: 'file:///private/file',
-      },
     ]) {
       await request(server)
         .post('/circles/' + circleId + '/memories')

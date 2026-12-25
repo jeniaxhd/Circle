@@ -12,6 +12,7 @@ import { ListPostsDto } from './dto/list-posts.dto.js';
 import { PostsService } from './posts.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { JobsService } from '../jobs/jobs.service.js';
+import { ImagesService } from '../images/images.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 
 const prisma = {
@@ -29,22 +30,29 @@ const circles = { findCircleById: vi.fn() };
 const storages = { uploadImage: vi.fn(), deleteImage: vi.fn() };
 const jobs = { removeImage: vi.fn() };
 const tx = {
+  $queryRaw: vi.fn(),
   post: { update: vi.fn(), updateMany: vi.fn(), delete: vi.fn() },
-  fileCleanupTask: { create: vi.fn() },
+  fileCleanupTask: { create: vi.fn(), createMany: vi.fn() },
 };
 let service: PostsService;
+let images: ImagesService;
 
 beforeEach(() => {
   vi.resetAllMocks();
   prisma.$transaction.mockImplementation(async (callback) => callback(tx));
+  tx.$queryRaw.mockResolvedValue([]);
   circles.findCircleById.mockResolvedValue({ id: 10 });
   prisma.post.findMany.mockResolvedValue([]);
 
+  images = new ImagesService(
+    prisma as unknown as PrismaService,
+    storages as unknown as StorageService,
+    jobs as unknown as JobsService,
+  );
   service = new PostsService(
     prisma as unknown as PrismaService,
     circles as unknown as CirclesService,
-    storages as unknown as StorageService,
-    jobs as unknown as JobsService,
+    images,
   );
 });
 
@@ -269,7 +277,7 @@ describe('Post image outbox', () => {
     const log = vi
       .spyOn(
         (
-          service as unknown as {
+          images as unknown as {
             logger: { error: (...args: unknown[]) => void };
           }
         ).logger,
@@ -318,7 +326,13 @@ describe('Post image outbox', () => {
   });
 
   it('deletes a post and schedules its photo through the transaction', async () => {
+    tx.$queryRaw
+      .mockResolvedValueOnce([{ id: 20 }])
+      .mockResolvedValueOnce([{ imageKey: 'comment-key' }, { imageKey: null }]);
     await service.remove(1, 10, 20);
+    expect(tx.fileCleanupTask.createMany).toHaveBeenCalledWith({
+      data: [{ imageKey: 'comment-key' }],
+    });
     expect(tx.post.delete).toHaveBeenCalledWith({
       where: { id: 20, circleId: 10, authorId: 1, imageKey: 'old-key' },
     });

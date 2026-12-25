@@ -1,3 +1,4 @@
+import { ImagesService } from '../images/images.service.js';
 import {
   ForbiddenException,
   Injectable,
@@ -15,6 +16,7 @@ export class MemoriesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly circlesService: CirclesService,
+    private readonly images: ImagesService,
   ) {}
 
   async create(userId: number, circleId: number, dto: CreateMemoryDto) {
@@ -25,7 +27,6 @@ export class MemoriesService {
         authorId: userId,
         title: dto.title,
         text: dto.text,
-        imageUrl: dto.imageUrl,
         occurredAt: new Date(dto.occurredAt),
       },
       include: authorInclude,
@@ -69,7 +70,6 @@ export class MemoriesService {
       data: {
         title: dto.title,
         text: dto.text,
-        imageUrl: dto.imageUrl,
         occurredAt:
           dto.occurredAt === undefined ? undefined : new Date(dto.occurredAt),
       },
@@ -82,8 +82,58 @@ export class MemoriesService {
     if (memory.authorId !== userId) {
       throw new ForbiddenException('Only the author can delete this memory');
     }
-    await this.prisma.memory.delete({
-      where: { id: memoryId, circleId, authorId: userId },
+    await this.prisma.$transaction(async (tx) => {
+      const deleted = await tx.memory.delete({
+        where: { id: memoryId, circleId, authorId: userId },
+      });
+      if (deleted.imageKey) {
+        await tx.fileCleanupTask.create({
+          data: { imageKey: deleted.imageKey },
+        });
+      }
     });
+  }
+
+  uploadImage(
+    userId: number,
+    memoryId: number,
+    circleId: number,
+    file: Express.Multer.File,
+  ) {
+    return this.changeImage(userId, memoryId, circleId, file);
+  }
+
+  async removeImage(userId: number, memoryId: number, circleId: number) {
+    await this.changeImage(userId, memoryId, circleId, null);
+  }
+
+  private async changeImage(
+    userId: number,
+    memoryId: number,
+    circleId: number,
+    file: Express.Multer.File | null,
+  ) {
+    const memory = await this.findOne(userId, circleId, memoryId);
+    if (memory.authorId !== userId) {
+      throw new ForbiddenException(
+        'Only the author can change this memory image',
+      );
+    }
+    return this.images.change(memory.imageKey, file, (tx, imageKey) =>
+      tx.memory.update({
+        where: {
+          id: memoryId,
+          circleId,
+          authorId: userId,
+          imageKey: memory.imageKey,
+        },
+        data: { imageKey },
+      }),
+    );
+  }
+
+  async getImage(userId: number, memoryId: number, circleId: number) {
+    const memory = await this.findOne(userId, circleId, memoryId);
+    return this.images.get(memory.imageKey);
   }
 }

@@ -11,6 +11,7 @@ import {
   Put,
   UseGuards,
 } from '@nestjs/common';
+import { ImageFile, UploadImage } from '../images/image-upload.js';
 import { CurrentUserId } from '../auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { EventsService } from './events.service.js';
@@ -96,5 +97,34 @@ export class EventsController {
     @Param('eventId', ParseIntPipe) eventId: number,
   ) {
     return this.eventsService.findAttendees(userId, circleId, eventId);
+  }
+
+  @UploadImage(':eventId/image')
+  uploadImage(
+    @CurrentUserId() userId: number,
+    @Param('circleId', ParseIntPipe) circleId: number,
+    @Param('eventId', ParseIntPipe) eventId: number,
+    @ImageFile() file: Express.Multer.File,
+  ) {
+    return this.eventsService.changeImage(userId, circleId, eventId, file);
+  }
+
+  @Get(':eventId/image')
+  getImage(
+    @CurrentUserId() userId: number,
+    @Param('circleId', ParseIntPipe) circleId: number,
+    @Param('eventId', ParseIntPipe) eventId: number,
+  ) {
+    return this.eventsService.getImage(userId, circleId, eventId);
+  }
+
+  @Delete(':eventId/image')
+  @HttpCode(204)
+  removeImage(
+    @CurrentUserId() userId: number,
+    @Param('circleId', ParseIntPipe) circleId: number,
+    @Param('eventId', ParseIntPipe) eventId: number,
+  ) {
+    return this.eventsService.changeImage(userId, circleId, eventId, null);
   }
 }

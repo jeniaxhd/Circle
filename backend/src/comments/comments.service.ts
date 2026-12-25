@@ -1,3 +1,4 @@
+import { ImagesService } from '../images/images.service.js';
 import {
   ForbiddenException,
   Injectable,
@@ -17,6 +18,7 @@ export class CommentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly postsService: PostsService,
+    private readonly images: ImagesService,
   ) {}
 
   async create(
@@ -74,8 +76,15 @@ export class CommentsService {
       throw new ForbiddenException('Only the author can delete this comment');
     }
 
-    await this.prisma.comment.delete({
-      where: { id: commentId, postId, authorId: userId },
+    await this.prisma.$transaction(async (tx) => {
+      const deleted = await tx.comment.delete({
+        where: { id: commentId, postId, authorId: userId },
+      });
+      if (deleted.imageKey) {
+        await tx.fileCleanupTask.create({
+          data: { imageKey: deleted.imageKey },
+        });
+      }
     });
   }
 
@@ -93,5 +102,41 @@ export class CommentsService {
       throw new NotFoundException('Comment not found');
     }
     return comment;
+  }
+
+  async changeImage(
+    userId: number,
+    circleId: number,
+    postId: number,
+    commentId: number,
+    file: Express.Multer.File | null,
+  ) {
+    const comment = await this.findOne(userId, circleId, postId, commentId);
+    if (comment.authorId !== userId) {
+      throw new ForbiddenException(
+        'Only the author can change this comment image',
+      );
+    }
+    return this.images.change(comment.imageKey, file, (tx, imageKey) =>
+      tx.comment.update({
+        where: {
+          id: commentId,
+          postId,
+          authorId: userId,
+          imageKey: comment.imageKey,
+        },
+        data: { imageKey },
+      }),
+    );
+  }
+
+  async getImage(
+    userId: number,
+    circleId: number,
+    postId: number,
+    commentId: number,
+  ) {
+    const comment = await this.findOne(userId, circleId, postId, commentId);
+    return this.images.get(comment.imageKey);
   }
 }
