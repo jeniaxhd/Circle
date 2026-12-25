@@ -127,7 +127,7 @@ describe('File cleanup with PostgreSQL, Redis and MinIO', () => {
     });
     await app.init();
     await stopCron();
-    expect(crons()).toHaveLength(1);
+    expect(crons()).toHaveLength(2);
     queue = app.get(getQueueToken('file-cleanup'));
     expect(queue.opts.prefix).toBe(prefix);
     await queue.waitUntilReady();
