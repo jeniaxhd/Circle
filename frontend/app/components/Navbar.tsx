@@ -12,6 +12,7 @@ import CirclesLogo from "../../public/groups.png";
 import { usePathname, useRouter } from "next/navigation";
 import ProfileLogo from "../../public/noAvatar.png";
 import LoginLogo from "../../public/login.png";
+import { authenticatedFetch, endSession } from "../lib/auth";
 
 const accountButtonClass =
   "flex h-11 items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 hover:bg-gray-100";
@@ -19,41 +20,38 @@ const accountButtonClass =
 export default function Navbar() {
   const [user, setUser] = useState<{ id: number; name: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [logoutPending, setLogoutPending] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
   const router = useRouter();
   const pathname = usePathname();
 
-  function logout() {
-    sessionStorage.removeItem("accessToken");
-    setUser(null);
-    setMenuOpen(false);
-    router.replace("/login");
+  async function logout() {
+    if (logoutPending) return;
+    setLogoutPending(true);
+    setLogoutError("");
+    try {
+      await endSession();
+      setUser(null);
+      setMenuOpen(false);
+      router.replace("/login");
+    } catch {
+      setLogoutError("Could not log out. Please try again.");
+    } finally {
+      setLogoutPending(false);
+    }
   }
 
   useEffect(() => {
+    const controller = new AbortController();
     async function loadUser() {
-      const token = sessionStorage.getItem("accessToken");
-
-      if (!token) {
-        return;
-      }
-
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL}/auth/me`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        },
-      );
-      if (response.status === 401) {
-        sessionStorage.removeItem("accessToken");
-        setUser(null);
-        return;
-      }
-
-      if (response.ok) {
-        setUser(await response.json());
-      }
+      const response = await authenticatedFetch("/auth/me", { signal: controller.signal });
+      const currentUser = response?.ok ? await response.json() : null;
+      if (!controller.signal.aborted) setUser(currentUser);
     }
-    loadUser().catch(() => setUser(null));
+    loadUser().catch(() => {
+      if (!controller.signal.aborted) setUser(null);
+    });
+    return () => controller.abort();
   }, [pathname]);
   return (
     <div className="h-24 flex items-center justify-between">
@@ -150,11 +148,13 @@ export default function Navbar() {
                   <button
                     type="button"
                     onClick={logout}
+                    disabled={logoutPending}
                     className="w-full rounded-md px-3 py-2 text-left text-red-600
                          hover:bg-red-50"
                   >
-                    Log out
+                    {logoutPending ? "Logging out…" : "Log out"}
                   </button>
+                  {logoutError && <p role="alert" className="px-3 py-2 text-sm text-red-600">{logoutError}</p>}
                 </div>
               )}
             </>

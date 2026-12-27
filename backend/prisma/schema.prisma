@@ -38,6 +38,7 @@ model User {
   rsvps       EventAttendee[]
   memories    Memory[]
   reactions   Reaction[]
+  authSessions AuthSession[]
 }
 
 model Circle {
@@ -226,4 +227,13 @@ model FileCleanupTask {
   dispatchedAt DateTime?
 
   @@index([dispatchedAt])
+}
+
+model AuthSession {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  tokenHash String   @unique
+  expiresAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

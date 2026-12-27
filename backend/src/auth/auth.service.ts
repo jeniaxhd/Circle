@@ -5,6 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import * as argon2 from 'argon2';
+import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
@@ -42,8 +43,43 @@ export class AuthService {
     if (!user || !(await argon2.verify(user.passwordHash, dto.password))) {
       throw new UnauthorizedException('Wrong email or password');
     }
+    const { accessToken } = await this.signToken(user.id, user.email);
+    const refreshToken = randomBytes(32).toString('base64url');
+    const sessionHours = dto.rememberMe ? 30 * 24 : 8;
+    const expiresAt = new Date(Date.now() + sessionHours * 60 * 60 * 1000);
 
-    return this.signToken(user.id, user.email);
+    await this.prisma.authSession.create({
+      data: {
+        userId: user.id,
+        tokenHash: this.hashRefreshToken(refreshToken),
+        expiresAt,
+      },
+    });
+
+    return { accessToken, refreshToken, expiresAt };
+  }
+
+  async refresh(refreshToken: string | undefined) {
+    if (!refreshToken) throw new UnauthorizedException();
+
+    const session = await this.prisma.authSession.findUnique({
+      where: {
+        tokenHash: this.hashRefreshToken(refreshToken),
+        expiresAt: { gt: new Date() },
+      },
+      select: { user: { select: { id: true, email: true } } },
+    });
+
+    if (!session) throw new UnauthorizedException();
+    return this.signToken(session.user.id, session.user.email);
+  }
+
+  async logout(refreshToken: string | undefined) {
+    if (!refreshToken) return;
+
+    await this.prisma.authSession.deleteMany({
+      where: { tokenHash: this.hashRefreshToken(refreshToken) },
+    });
   }
 
   async me(userId: number) {
@@ -73,6 +109,10 @@ export class AuthService {
         select: { id: true, name: true, email: true, imageKey: true },
       }),
     );
+  }
+
+  private hashRefreshToken(token: string) {
+    return createHash('sha256').update(token).digest('hex');
   }
 
   private async signToken(userId: number, email: string) {

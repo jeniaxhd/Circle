@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
+import { authenticatedFetch } from "../lib/auth";
 
 type Circle = {
   id: number;
@@ -15,15 +16,11 @@ export default function Circles() {
 
   useEffect(() => {
     async function loadCircles() {
-      const token = sessionStorage.getItem("accessToken");
-      if (!token) {
+      const resp = await authenticatedFetch("/circles");
+      if (!resp) {
         setMessage("Log in to see your circles.");
         return;
       }
-      const resp = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/circles`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
       if (resp.status === 401) {
         setMessage("Please log in again.");
         return;
@@ -42,15 +39,12 @@ export default function Circles() {
       for (const circle of data) {
         if (!circle.imageKey) continue;
 
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL}/circles/${circle.id}/image`,
-          {
-            cache: "no-store",
-            headers: { Authorization: `Bearer ${token}` },
-          },
+        const response = await authenticatedFetch(
+          `/circles/${circle.id}/image`,
+          { cache: "no-store" },
         );
 
-        if (response.ok) {
+        if (response?.ok) {
           const url = await response.text();
 
           setImages((previous) => ({

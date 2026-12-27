@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import React, { FormEvent, useEffect, useState } from "react";
 import Image from "next/image";
+import { authenticatedFetch } from "../lib/auth";
 type Circle = {
   id: number;
   name: string;
@@ -17,44 +18,26 @@ export default function MyCircles() {
   const [message, setMessage] = useState("Loading circles…");
   const [circles, setCircles] = useState<Circle[]>([]);
   const [images, setImages] = useState<Record<number, string>>({});
+  const [hasToken, setHasToken] = useState(false);
 
   useEffect(() => {
-    const token = sessionStorage.getItem("accessToken");
-    if (!token) return;
-
     const controller = new AbortController();
 
-    async function checkCircles() {
-      try {
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL}/circles`,
-          {
-            headers: { Authorization: `Bearer ${token}` },
-            cache: "no-store",
-            signal: controller.signal,
-          },
-        );
-        if (!response.ok) return;
-
-        const circles = await response.json();
-        if (!controller.signal.aborted) {
-          setHasCircles(Array.isArray(circles) && circles.length > 0);
-        }
-      } catch {
-        // Keep the centered layout when membership cannot be checked.
-      }
-    }
-
     async function loadCircles() {
-      const token = sessionStorage.getItem("accessToken");
-      if (!token) {
+      const options = { cache: "no-store" as const, signal: controller.signal };
+      const userResponse = await authenticatedFetch("/auth/me", options);
+      if (controller.signal.aborted) return;
+      if (!userResponse || userResponse.status === 401) {
         setMessage("Log in to see your circles.");
         return;
       }
-      const resp = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/circles`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (resp.status === 401) {
+      if (!userResponse.ok) throw new Error("Could not check the session.");
+      setHasToken(true);
+
+      const resp = await authenticatedFetch("/circles", options);
+      if (controller.signal.aborted) return;
+      if (!resp || resp.status === 401) {
+        setHasToken(false);
         setMessage("Please log in again.");
         return;
       }
@@ -64,22 +47,21 @@ export default function MyCircles() {
       }
 
       const data: Circle[] = await resp.json();
+      if (controller.signal.aborted) return;
       setCircles(data);
+      setHasCircles(data.length > 0);
       setMessage(
         data.length === 0 ? "You haven't joined any circles yet." : "",
       );
       for (const circle of data) {
         if (!circle.imageKey) continue;
 
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL}/circles/${circle.id}/image`,
-          {
-            cache: "no-store",
-            headers: { Authorization: `Bearer ${token}` },
-          },
+        const response = await authenticatedFetch(
+          `/circles/${circle.id}/image`,
+          options,
         );
 
-        if (response.ok) {
+        if (response?.ok) {
           const url = await response.text();
 
           setImages((previous) => ({
@@ -89,8 +71,9 @@ export default function MyCircles() {
         }
       }
     }
-    loadCircles().catch(() => setMessage("Could not load circles."));
-    void checkCircles();
+    loadCircles().catch(() => {
+      if (!controller.signal.aborted) setMessage("Could not load circles.");
+    });
     return () => controller.abort();
   }, []);
 
@@ -101,21 +84,16 @@ export default function MyCircles() {
     const name = data.get("name");
     const description = data.get("description");
     const file = data.get("file");
-    const token = sessionStorage.getItem("accessToken");
-
-    if (!token) return;
-
     try {
-      const resp = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/circles`, {
+      const resp = await authenticatedFetch("/circles", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ name, description }),
       });
 
-      if (!resp.ok) {
+      if (!resp?.ok) {
         throw new Error("Failed to create circle");
       }
 
@@ -125,17 +103,14 @@ export default function MyCircles() {
         try {
           const imageData = new FormData();
           imageData.append("file", file);
-          const imageResp = await fetch(
-            `${process.env.NEXT_PUBLIC_API_URL}/circles/${circle.id}/image`,
+          const imageResp = await authenticatedFetch(
+            `/circles/${circle.id}/image`,
             {
               method: "POST",
-              headers: {
-                Authorization: `Bearer ${token}`,
-              },
               body: imageData,
             },
           );
-          if (!imageResp.ok) {
+          if (!imageResp?.ok) {
             throw new Error("Circle created, but image upload failed");
           }
         } catch (error) {
@@ -326,10 +301,16 @@ export default function MyCircles() {
             <div className="border-t border-slate-200 pt-5">
               <button
                 type="submit"
-                className="h-12 w-full cursor-pointer rounded-xl bg-blue-700 px-6 text-sm font-semibold text-white transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                disabled={!hasToken}
+                className="h-12 disabled:cursor-not-allowed disabled:opacity-50 w-full cursor-pointer rounded-xl bg-blue-700 px-6 text-sm font-semibold text-white transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
               >
                 Create circle
               </button>
+              {!hasToken && (
+                <p className="mx-auto mt-2 w-max rounded-xl border border-red-200 bg-red-50 px-60 y-1 text-center text-sm leading-5 font-medium whitespace-nowrap text-red-800">
+                  You need to log in first!
+                </p>
+              )}
             </div>
           </form>
         </section>
